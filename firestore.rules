@@ -1,0 +1,161 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: classes
+    // Fields: className (string), section (string)
+    //
+    // Collection: students
+    // Fields: name (string), classId (string), parentId (string), phone (string), address (string), status (string), rollNo (string), inOutStatus (string)
+    //
+    // Collection: parents
+    // Fields: name (string), phone (string), email (string)
+    //
+    // Collection: teachers
+    // Fields: name (string), subject (string), salary (number), phone (string), email (string)
+    //
+    // Collection: attendance
+    // Fields: studentId (string), date (string), status (string)
+    //
+    // Collection: teacher_attendance
+    // Fields: teacherId (string), date (string), status (string)
+    //
+    // Collection: in_out_logs
+    // Fields: studentId (string), timeIn (string), timeOut (string), status (string)
+    //
+    // Collection: fees
+    // Fields: studentId (string), totalAmount (number), paidAmount (number), pendingAmount (number), dueDate (string), status (string)
+    //
+    // Collection: payments
+    // Fields: studentId (string), amount (number), paymentMethod (string), transactionId (string), date (string)
+    //
+    // Collection: marks
+    // Fields: studentId (string), subject (string), marks (number), examType (string)
+    //
+    // Collection: notifications
+    // Fields: title (string), message (string), type (string), createdAt (string)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (getUserData().role == 'admin' || 
+         (request.auth.token.email == "bodashubh92@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && getUserData().role == 'teacher';
+    }
+
+    function isParent() {
+      return isAuthenticated() && getUserData().role == 'parent';
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    // Users collection for role management
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(userId) && 
+        request.resource.data.role in ['parent', 'teacher'] && // Users can't make themselves admins
+        hasOnlyAllowedFields(['role', 'email', 'name', 'uid']);
+      allow update: if isAdmin(); // Only admins can change roles or other user data
+    }
+
+    // Classes
+    match /classes/{classId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Students
+    match /students/{studentId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Parents
+    match /parents/{parentId} {
+      allow read: if isAuthenticated() && (isOwner(parentId) || isAdmin() || isTeacher());
+      allow write: if isAdmin();
+    }
+
+    // Teachers
+    match /teachers/{teacherId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Attendance
+    match /attendance/{attendanceId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isTeacher();
+    }
+
+    // Teacher Attendance
+    match /teacher_attendance/{attendanceId} {
+      allow read: if isAdmin() || (isTeacher() && request.auth.uid == resource.data.teacherId);
+      allow write: if isAdmin();
+    }
+
+    // In-Out Logs
+    match /in_out_logs/{logId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isTeacher();
+    }
+
+    // Fees
+    match /fees/{feeId} {
+      allow read: if isAdmin() || (isParent() && request.auth.uid == get(/databases/$(database)/documents/students/$(resource.data.studentId)).data.parentId);
+      allow write: if isAdmin();
+    }
+
+    // Payments
+    match /payments/{paymentId} {
+      allow read: if isAdmin() || (isParent() && request.auth.uid == get(/databases/$(database)/documents/students/$(resource.data.studentId)).data.parentId);
+      allow create: if isParent() || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    // Marks
+    match /marks/{markId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isTeacher();
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+  }
+}
